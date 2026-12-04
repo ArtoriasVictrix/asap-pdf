@@ -3,7 +3,7 @@
 	"plugins": [
 		"stylelint-scss",
 		"stylelint-order",
-		"./lint/stylelint-code-style.js"
+		"./lint/stylelint-code-style.mjs"
 	],
 	"rules": {
 		"color-no-invalid-hex": true,

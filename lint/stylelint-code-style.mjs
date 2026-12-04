@@ -10,6 +10,11 @@
 //
 // Механизм фикса в stylelint 18: правило всегда сообщает о нарушении вместе
 // с функцией исправления (fix.apply) и meta.fixable — движок применяет её сам.
+//
+// stylelint 18 — ESM-only пакет, поэтому плагин тоже ESM (.mjs):
+// report импортируется напрямую, а не через устаревший require('stylelint').
+
+import report from 'stylelint/lib/utils/report.mjs';
 
 
 // Разбивает текст на сегменты "вне строк" / "внутри строк"
@@ -118,7 +123,7 @@ const makeRule = (ruleName, message, transform) => {
 };
 
 
-module.exports = [
+export default [
 	// Ожидает одинарные кавычки ('Roboto', а не "Roboto"); url(...) не проверяется
 	makeRule(
 		'code-style/string-quotes',
