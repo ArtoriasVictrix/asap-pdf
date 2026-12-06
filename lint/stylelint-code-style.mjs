@@ -1,23 +1,33 @@
 // ===============================================
-// ЛОКАЛЬНЫЙ ПЛАГИН STYLELINT: КОДСТАЙЛ-ПРАВИЛА
+// LOCAL STYLELINT PLUGIN: CODE-STYLE RULES
 // ===============================================
-//
-// Возвращает правила форматирования, удалённые из ядра stylelint 16+
-// (string-quotes, color-hex-case, number-leading-zero, number-no-trailing-zeros).
-// Поддерживают автофикс (--fix), подключаются в .stylelintrc локальным путём:
-//
-//   "plugins": ["./lint/stylelint-code-style.js"]
-//
-// Механизм фикса в stylelint 18: правило всегда сообщает о нарушении вместе
-// с функцией исправления (fix.apply) и meta.fixable — движок применяет её сам.
-//
-// stylelint 18 — ESM-only пакет, поэтому плагин тоже ESM (.mjs):
-// report импортируется напрямую, а не через устаревший require('stylelint').
+
+/*
+	Re-implements the formatting rules dropped from the stylelint 16 core
+	(string-quotes, color-hex-case, number-leading-zero, number-no-trailing-zeros).
+	The rules support autofix (--fix) and are wired into .stylelintrc by a local path:
+
+	"plugins": ["./lint/stylelint-code-style.mjs"]
+
+	Autofix mechanics in stylelint 18: a rule reports a violation together with
+	a fixer function (fix.apply) and sets meta.fixable — the engine applies the fix itself.
+
+	stylelint 18 is an ESM-only package, so this plugin is ESM as well (.mjs):
+	report is imported directly instead of the legacy require('stylelint').
+*/
 
 import report from 'stylelint/lib/utils/report.mjs';
 
 
-// Разбивает текст на сегменты "вне строк" / "внутри строк"
+/**
+ * Splits the text into "outside string literal" and "inside string literal"
+ * segments, so that fixes can be applied to the code only and never
+ * touch the contents of strings.
+ *
+ * @param {string} text - Source text (a CSS declaration value).
+ * @returns {{isString: boolean, text: string}[]} Segments in source order;
+ *   isString tells whether a segment is a string literal.
+ */
 const splitByStrings = (text) => {
 	const segments = [];
 	const pattern = /"([^"\\]|\\.)*"|'([^'\\]|\\.)*'/g;
@@ -34,7 +44,14 @@ const splitByStrings = (text) => {
 	return segments;
 };
 
-// Применяет fix ко всем сегментам кода (вне строковых литералов)
+/**
+ * Applies fix to the code segments outside string literals.
+ * String contents (font names, content, etc.) are left untouched.
+ *
+ * @param {string} text - Source text (a CSS declaration value).
+ * @param {Function} fix - Pure function (string) => string that fixes a code fragment.
+ * @returns {string} The fixed text; the original if fix changed nothing.
+ */
 const mapCodeSegments = (text, fix) => {
 	let changed = false;
 	const result = splitByStrings(text).map(segment => {
@@ -47,11 +64,18 @@ const mapCodeSegments = (text, fix) => {
 	return changed ? result.join('') : text;
 };
 
-// Применяет fix ко всем строковым литералам (обрамление кавычек),
-// предварительно исключив содержимое url(...)
+/**
+ * Applies fixString to string literals (e.g. to their wrapping quotes).
+ * url(...) contents are masked beforehand, so quotes inside URLs are never rewritten.
+ *
+ * @param {string} text - Source text (a CSS declaration value).
+ * @param {Function} fixString - Pure function (string) => string that receives
+ *   a string literal including its quotes.
+ * @returns {string} The fixed text; the original if fixString changed nothing.
+ */
 const mapStringSegments = (text, fixString) => {
 	const urls = [];
-	// Маскируем url(...), чтобы не менять кавычки внутри ссылок
+	// Mask url(...) so quotes inside links are not rewritten
 	const masked = text.replace(/url\([^)]*\)/g, (m) => {
 		urls.push(m);
 		return `\u0000${urls.length - 1}\u0000`;
@@ -71,9 +95,16 @@ const mapStringSegments = (text, fixString) => {
 	return restored !== text ? restored : text;
 };
 
-// -------- Функции исправлений --------
 
-// "Roboto" → 'Roboto' (строки с апострофами внутри не трогаются)
+// -------- Fix functions --------
+
+/**
+ * Rewrites the wrapping quotes of a string literal to single quotes:
+ * "Roboto" → 'Roboto'. Literals containing apostrophes are left as is.
+ *
+ * @param {string} string - String literal including its quotes.
+ * @returns {string} The literal in single quotes; the original if there is nothing to fix.
+ */
 const fixQuotesInString = (string) => {
 	if (string.startsWith('"') && string.endsWith('"') && !string.slice(1, -1).includes("'")) {
 		return `'${string.slice(1, -1)}'`;
@@ -81,20 +112,47 @@ const fixQuotesInString = (string) => {
 	return string;
 };
 
-// #00f2c3 → #00F2C3
+/**
+ * Upper-cases hex colors: #00f2c3 → #00F2C3.
+ *
+ * @param {string} code - Code fragment outside string literals.
+ * @returns {string} The fragment with upper-cased hex colors.
+ */
 const fixHexCase = (code) => code.replace(/#[0-9a-f]*[a-f][0-9a-f]*(?![0-9a-fA-F])/g, hex => hex.toUpperCase());
 
-// 0.5 → .5
+/**
+ * Drops the leading zero of fractional numbers: 0.5 → .5.
+ *
+ * @param {string} code - Code fragment outside string literals.
+ * @returns {string} The fragment without leading zeros.
+ */
 const fixLeadingZero = (code) => code.replace(/(^|[\s(:,/=\-])0\.([0-9]+)/g, '$1.$2');
 
-// 1.50 → 1.5, 2.0 → 2
+/**
+ * Drops trailing zeros from numbers: 1.50 → 1.5, 2.0 → 2.
+ *
+ * @param {string} code - Code fragment outside string literals.
+ * @returns {string} The fragment without trailing zeros.
+ */
 const fixTrailingZeros = (code) => code
 	.replace(/([0-9]+)\.([0-9]*[1-9])0+(?![0-9])/g, '$1.$2')
 	.replace(/([0-9]+)\.0+(?![0-9])/g, '$1');
 
 
-// -------- Универсальная фабрика правил --------
+// -------- Shared rule factory --------
 
+/**
+ * Creates a stylelint rule for a CSS declaration value.
+ * The rule walks all declarations and reports a violation whenever
+ * transform(value) differs from the original value.
+ *
+ * @param {string} ruleName - Rule name with prefix (e.g. 'code-style/color-hex-case').
+ * @param {string} message - Violation message text.
+ * @param {Function} transform - Pure function (value: string) => string returning
+ *   the fixed declaration value.
+ * @returns {{ruleName: string, rule: Function}} The rule with meta.fixable set,
+ *   which enables autofix (--fix).
+ */
 const makeRule = (ruleName, message, transform) => {
 	const rule = () => (root, result) => {
 		const checkNode = (node) => {
@@ -116,7 +174,7 @@ const makeRule = (ruleName, message, transform) => {
 		root.walkDecls(checkNode);
 	};
 
-	// stylelint читает метаданные правила из свойства rule.meta
+	// stylelint reads rule metadata from the rule.meta property
 	rule.meta = { fixable: true };
 
 	return { ruleName, rule };
@@ -124,28 +182,28 @@ const makeRule = (ruleName, message, transform) => {
 
 
 export default [
-	// Ожидает одинарные кавычки ('Roboto', а не "Roboto"); url(...) не проверяется
+	// Expects single quotes ('Roboto', not "Roboto"); url(...) is not checked
 	makeRule(
 		'code-style/string-quotes',
 		'Expected single quotes',
 		(value) => mapStringSegments(value, fixQuotesInString),
 	),
 
-	// Ожидает hex-цвета в верхнем регистре (#00F2C3, а не #00f2c3)
+	// Expects upper-cased hex colors (#00F2C3, not #00f2c3)
 	makeRule(
 		'code-style/color-hex-case',
 		'Expected uppercase hex color',
 		(value) => mapCodeSegments(value, fixHexCase),
 	),
 
-	// Ожидает числа без ведущего нуля (.5, а не 0.5)
+	// Expects numbers without a leading zero (.5, not 0.5)
 	makeRule(
 		'code-style/number-leading-zero',
 		'Expected number without leading zero (".5" instead of "0.5")',
 		(value) => mapCodeSegments(value, fixLeadingZero),
 	),
 
-	// Ожидает числа без хвостовых нулей (1.5, а не 1.50; 2, а не 2.0)
+	// Expects numbers without trailing zeros (1.5, not 1.50; 2, not 2.0)
 	makeRule(
 		'code-style/number-no-trailing-zeros',
 		'Expected number without trailing zeros ("1.5" instead of "1.50")',
